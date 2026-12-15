@@ -8,7 +8,8 @@ internal sealed record UpdatePromotionCommand(
     IReadOnlyList<PromotionGiftInput>? Gifts,
     string? TermsAction,
     IFormFile? TermsFile,
-    IFormFile? Banner);
+    IFormFile? Banner,
+    string? BannerUrl = null);
 
 internal sealed record UpdatePromotionResult(
     bool Success,

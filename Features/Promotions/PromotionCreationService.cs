@@ -21,13 +21,14 @@ internal sealed partial class PromotionCreationService(
         ValidateRequest(request);
 
         var uploadedObjectKeys = new List<string>();
-        var bannerExtension = NormalizeExtension(request.Banner.FileName);
-        var bannerFileName = $"{Guid.NewGuid():N}{bannerExtension}";
+        var existingBanner = PromotionBannerInput.Validate(request.Banner, request.BannerUrl, required: true);
+        var bannerFileName = existingBanner ?? $"{Guid.NewGuid():N}{NormalizeExtension(request.Banner!.FileName)}";
         var bannerObjectKey = $"banners/Promotions/{bannerFileName}";
 
         try
         {
-            var bannerUploadTask = UploadFileAsync(request.Banner, bannerObjectKey, cancellationToken);
+            var bannerUploadTask = request.Banner is null ? null
+                : UploadFileAsync(request.Banner, bannerObjectKey, cancellationToken);
             Task<R2UploadResult>? termsUploadTask = null;
             string? termsObjectKey = null;
             if (request.TermsFile is not null)
@@ -40,14 +41,12 @@ internal sealed partial class PromotionCreationService(
 
             try
             {
-                if (termsUploadTask is null)
-                    await bannerUploadTask;
-                else
-                    await Task.WhenAll(bannerUploadTask, termsUploadTask);
+                await Task.WhenAll(new[] { bannerUploadTask, termsUploadTask }
+                    .Where(task => task is not null).Cast<Task<R2UploadResult>>());
             }
             finally
             {
-                if (bannerUploadTask.IsCompletedSuccessfully) uploadedObjectKeys.Add(bannerObjectKey);
+                if (bannerUploadTask?.IsCompletedSuccessfully == true) uploadedObjectKeys.Add(bannerObjectKey);
                 if (termsUploadTask?.IsCompletedSuccessfully == true) uploadedObjectKeys.Add(termsObjectKey!);
             }
 
@@ -375,11 +374,7 @@ internal sealed partial class PromotionCreationService(
         if (request.Gifts.Any(gift => gift.GiftComb < 1))
             throw new PromotionValidationException("gift_comb must be a positive integer.");
 
-        if (request.Banner.Length == 0 ||
-            !request.Banner.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new PromotionValidationException("A non-empty banner image is required.");
-        }
+        PromotionBannerInput.Validate(request.Banner, request.BannerUrl, required: true);
 
         var hasTermsPath = !string.IsNullOrWhiteSpace(request.TermsPath);
         var hasTermsFile = request.TermsFile is { Length: > 0 };

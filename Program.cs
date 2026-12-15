@@ -172,6 +172,7 @@ builder.Services.AddScoped<PromotionListService>();
 builder.Services.AddScoped<EventListService>();
 builder.Services.AddScoped<EventCreationService>();
 builder.Services.AddScoped<PromotionDetailsService>();
+builder.Services.AddScoped<PromotionBannerSearchService>();
 builder.Services.AddScoped<EligiblePromotionLookupService>();
 builder.Services.AddScoped<ClaimCreationService>();
 builder.Services.AddScoped<ClaimListService>();
@@ -1121,6 +1122,31 @@ app.MapGet("/api/promotions", async (
 .WithName("GetPromotions")
 .RequireAuthorization(PermissionCodes.PromotionsView);
 
+app.MapGet("/api/promotions/search/banner", async (
+    string? market_name,
+    PromotionBannerSearchService service,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await service.SearchAsync(market_name, cancellationToken));
+    }
+    catch (PromotionValidationException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+    catch (Exception exception) when (exception is not OperationCanceledException)
+    {
+        app.Logger.LogError(exception, "Promotion banner search failed.");
+        return Results.Json(new
+        {
+            error = app.Environment.IsDevelopment() ? exception.Message : "Promotion banner search failed."
+        }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+})
+.WithName("SearchPromotionBannersByMarketName")
+.RequireAuthorization(PermissionCodes.PromotionsView);
+
 app.MapGet("/api/promotions/{promotionId:int}", async (
     int promotionId,
     PromotionDetailsService promotionDetailsService,
@@ -1168,10 +1194,6 @@ app.MapPost("/api/promotions", async (
     {
         var form = await httpRequest.ReadFormAsync(cancellationToken);
         var banner = form.Files.GetFile("banner");
-        if (banner is null)
-        {
-            throw new PromotionValidationException("The banner file is required.");
-        }
 
         var command = new CreatePromotionCommand(
             form["name"].ToString(),
@@ -1181,7 +1203,8 @@ app.MapPost("/api/promotions", async (
             ReadPromotionGifts(form, required: true)!,
             form["terms"].FirstOrDefault(),
             form.Files.GetFile("terms"),
-            banner);
+            banner,
+            GetOptionalFormValue(form, "banner_url"));
 
         var result = await promotionCreationService.CreateAsync(
             command,
@@ -1251,7 +1274,8 @@ app.MapPatch("/api/promotions/{promotionId:int}", async (
             ReadPromotionGifts(form, required: false),
             GetOptionalFormValue(form, "termsAction"),
             form.Files.GetFile("terms"),
-            form.Files.GetFile("banner"));
+            form.Files.GetFile("banner"),
+            GetOptionalFormValue(form, "banner_url"));
 
         var result = await promotionUpdateService.UpdateAsync(
             promotionId,

@@ -668,6 +668,29 @@ No matching Promotions response: `200 OK` with `[]`
 
 Database, R2 public URL configuration, or connection failure response: `503 Service Unavailable`
 
+### Search Promotion Banners by Device Market Name
+
+```http
+GET /api/promotions/search/banner?market_name=Find
+```
+
+Requires a valid Bearer access token and `promotions.view`. The required non-empty `market_name` query parameter is trimmed and used for a contains search against `Devices.market_name`, with case sensitivity determined by the database collation. SQL wildcard characters `%` and `_` are treated literally.
+
+Matches follow `Devices.model = Promotion_Devices.eligible_model` and `Promotion_Devices.promotion_id = Promotions.id`. Non-empty `Promotions.banner_url` values are deduplicated and ordered by the stored value. Each result contains `banner_url` with the unmodified database value and `bannerUrl` with the full public image URL using `R2_PUBLIC_ASSETS_URL/banners/Promotions/{filename}`. Existing absolute HTTP(S) URLs are preserved. Different stored values are retained even if they resolve to the same public URL. No date, Channel, Device category, redemption status, or row-count restriction is applied. The frontend can use `bannerUrl` directly as an image source; the browser loads the image from Cloudflare R2. The API returns JSON links, not image bytes, and does not check object existence.
+
+Success: `200 OK`
+
+```json
+[
+  {
+    "bannerUrl": "https://assets.example.com/banners/Promotions/550e8400e29b41d4a716446655440000.webp",
+    "banner_url": "550e8400e29b41d4a716446655440000.webp"
+  }
+]
+```
+
+No matches return `200` with `[]`. Missing or blank input returns `400`; missing/invalid login returns `401`; missing permission returns `403`; database or configuration failures return `503` with an `error` message.
+
 ### Get Promotion Details
 
 ```http
@@ -763,7 +786,7 @@ const result = await response.json();
 if (!response.ok) throw new Error(result.error ?? "Unable to create promotion.");
 ```
 
-If `API_PREFIX` already ends with `/api`, append `/promotions` instead. Do not set the multipart Content-Type manually. `market_name` is not required in products. A banner file remains required; the frontend may supply a default image file when no custom image is selected.
+If `API_PREFIX` already ends with `/api`, append `/promotions` instead. Do not set the multipart Content-Type manually. `market_name` is not required in products. Supply either a `banner` file or an existing filename in the `banner_url` text field.
 
 `GET /api/promotions`, `GET /api/promotions/{promotionId}`, and every Promotion returned by `GET /api/promotions/eligible?imei=...` include `giftCombos`:
 
@@ -814,7 +837,8 @@ Multipart form fields:
 | `channels` | JSON array text | Yes | Channels selected by unique `code`; `startDate` and `endDate` use `yyyy-MM-dd` without a time component. |
 | `giftCombos` | JSON array text | Conditional | Recommended Gift package structure shown above. Supply this or legacy `gifts`. |
 | `gifts` | JSON array text | Conditional | Legacy existing Gifts selected by unique `alias`, with optional positive integer `gift_comb` (default `1`). |
-| `banner` | File | Yes | Non-empty image file. |
+| `banner` | File | Conditional | Non-empty image file. Required unless `banner_url` is supplied. |
+| `banner_url` | Text | Conditional | Existing Banner filename returned by the banner search API. Required unless `banner` is supplied; saved directly without uploading or renaming. |
 | `terms` | Text or file | Yes | Either the exact text `/terms` or one uploaded terms file, but not both. |
 
 Example JSON value for `products`:
@@ -844,6 +868,7 @@ Example JSON value for `gifts`:
 Storage and database behavior:
 
 - The banner is renamed to a UUID while retaining a safe extension.
+- The preceding upload rule applies only to a `banner` file. Alternatively send `banner_url` as text to reuse an existing filename without any R2 upload or rename. Never submit both. A filename is trimmed, must contain 1–255 characters, and must not contain a URL, directory path, or control characters. Existing object presence is not checked; an invalid filename may lead to a broken preview. Banner input validation failures return `400`.
 - The banner is uploaded to `banners/Promotions/{uuid}.{extension}`.
 - `Promotions.banner_url` stores the renamed banner file name, not the full URL.
 - A terms file is renamed to a UUID and uploaded to `terms/Promotions/{uuid}.{extension}`.
@@ -920,6 +945,7 @@ Multipart form fields:
 | `gifts` | JSON array text | No | Final complete Gift alias and `gift_comb` list. Omission preserves all current combinations; `[]` removes every Gift. |
 | `giftCombos` | JSON array text | No | Recommended final complete package list. Mutually exclusive with `gifts`; `[]` removes all packages. |
 | `banner` | File | No | Replaces the banner with a non-empty image. The new file is UUID-renamed and uploaded to `banners/Promotions/`. |
+| `banner_url` | Text | No | Replaces the Banner database value with an existing filename without R2 upload or rename. Mutually exclusive with `banner`; filename validation matches creation. |
 | `termsAction` | Text | No | `keep` (default), `upload`, or `delete`. |
 | `terms` | File | Conditional | Required only when `termsAction=upload`; rejected for `keep` or `delete`. |
 
@@ -974,8 +1000,24 @@ File replacement behavior:
 
 - New files are uploaded before the database update.
 - A database failure rolls back all database changes and removes newly uploaded files.
-- Old banner or custom Terms objects are deleted only after the database transaction succeeds.
-- Omitting `banner` keeps the current banner.
+- Old custom Terms objects are deleted only after the database transaction succeeds. Old Banner objects are retained because multiple Promotions can share them.
+- Omitting both `banner` and `banner_url` keeps the current banner. A supplied blank or invalid `banner_url`, or sending both inputs, returns `400`.
+
+To reuse a Banner found by `GET /api/promotions/search/banner?market_name=...`, send the returned `banner_url` filename as text (not the full `bannerUrl` preview link):
+
+```ts
+formData.append("banner_url", selectedBanner.banner_url);
+// Do not append a banner file in this case.
+```
+
+To upload a new Banner instead:
+
+```ts
+formData.append("banner", bannerFile);
+// Do not append banner_url in this case.
+```
+
+Both forms apply to `POST /api/promotions` and `PATCH /api/promotions/{promotionId}`. The route, authentication requirements, other form fields, and response shapes are unchanged. `bannerFileName` in the creation response is the saved filename for either source. Shared existing files are never included in failed-request R2 cleanup.
 
 Success response: `200 OK`
 

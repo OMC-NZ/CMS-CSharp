@@ -31,7 +31,7 @@ internal sealed partial class PromotionUpdateService(
         ValidateFilesAndChanges(request, name, description, termsAction);
 
         var uploadedKeys = new List<string>();
-        string? newBannerFileName = null;
+        string? newBannerFileName = PromotionBannerInput.Validate(request.Banner, request.BannerUrl, required: false);
         string? newTermsUrl = null;
 
         try
@@ -298,7 +298,6 @@ internal sealed partial class PromotionUpdateService(
                     effectiveChannels.Count,
                     skippedChannels,
                     giftIds.Select(gift => gift.GiftId).Distinct().Count()),
-                newBannerFileName is null ? null : current.BannerUrl,
                 (termsAction is PromotionTermsAction.Upload or PromotionTermsAction.Delete) &&
                 !string.Equals(current.TermsUrl, "/terms", StringComparison.OrdinalIgnoreCase)
                     ? current.TermsUrl
@@ -591,11 +590,6 @@ internal sealed partial class PromotionUpdateService(
 
     private async Task DeleteReplacedAssetsAsync(DatabaseUpdateResult result)
     {
-        if (!string.IsNullOrWhiteSpace(result.OldBannerUrl))
-        {
-            await r2Storage.DeleteByPrefixAsync(
-                result.OldBannerUrl, "banners/Promotions", CancellationToken.None);
-        }
         if (!string.IsNullOrWhiteSpace(result.OldTermsUrl))
         {
             await r2Storage.DeleteByPrefixAsync(
@@ -609,13 +603,7 @@ internal sealed partial class PromotionUpdateService(
         string? description,
         PromotionTermsAction termsAction)
     {
-        if (request.Banner is { Length: 0 } ||
-            request.Banner is not null &&
-            !request.Banner.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new PromotionValidationException(
-                "banner must be a non-empty image when provided.");
-        }
+        PromotionBannerInput.Validate(request.Banner, request.BannerUrl, required: false);
         if (termsAction == PromotionTermsAction.Upload &&
             request.TermsFile is not { Length: > 0 })
         {
@@ -628,7 +616,7 @@ internal sealed partial class PromotionUpdateService(
                 "A terms file is allowed only when termsAction is 'upload'.");
         }
         if (name is null && description is null && request.Products is null &&
-            request.Channels is null && request.Gifts is null && request.Banner is null &&
+            request.Channels is null && request.Gifts is null && request.Banner is null && request.BannerUrl is null &&
             termsAction == PromotionTermsAction.Keep)
         {
             throw new PromotionValidationException(
@@ -722,6 +710,5 @@ internal sealed partial class PromotionUpdateService(
 
     private sealed record DatabaseUpdateResult(
         UpdatePromotionResult Result,
-        string? OldBannerUrl,
         string? OldTermsUrl);
 }

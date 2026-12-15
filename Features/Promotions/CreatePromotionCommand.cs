@@ -8,7 +8,8 @@ internal sealed record CreatePromotionCommand(
     IReadOnlyList<PromotionGiftInput> Gifts,
     string? TermsPath,
     IFormFile? TermsFile,
-    IFormFile Banner);
+    IFormFile? Banner,
+    string? BannerUrl = null);
 
 internal sealed record PromotionProductInput(string Model);
 
